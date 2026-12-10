@@ -999,6 +999,26 @@ static u32 entry_to_index(struct zram *zram, struct zram_table_entry *entry)
 			sizeof(struct zram_table_entry));
 }
 
+/*
+ * A slot moved to a PPR list keeps its LRU accounting until it is unlinked.
+ * The caller must hold the slot lock or have exclusive access to the table.
+ */
+static void zram_lru_del(struct zram *zram, u32 index)
+{
+	struct list_head *node = &zram->table[index].lru_list;
+	unsigned long flags;
+
+	spin_lock_irqsave(&zram->list_lock, flags);
+	if (!list_empty(node)) {
+		list_del_init(node);
+		if (zram_test_flag(zram, index, ZRAM_LRU)) {
+			zram_clear_flag(zram, index, ZRAM_LRU);
+			atomic64_dec(&zram->stats.lru_pages);
+		}
+	}
+	spin_unlock_irqrestore(&zram->list_lock, flags);
+}
+
 #define SKIP 1
 #define ABORT 2
 static int zram_try_mark_page(struct zram *zram, u32 index)
@@ -1576,7 +1596,6 @@ void swap_writeback_list(struct zwbs **zwbs, struct list_head *list)
 	struct zram_table_entry *zram_entry;
 	u32 index;
 	static int idx = 0;
-	unsigned long flags;
 	bool skip = false;
 
 	if (list == NULL) {
@@ -1603,10 +1622,7 @@ void swap_writeback_list(struct zwbs **zwbs, struct list_head *list)
 		}
 		zram_slot_lock(zram, index);
 		zram_clear_flag(zram, index, ZRAM_UNDER_PPR);
-		spin_lock_irqsave(&zram->list_lock, flags);
-		if (!list_empty(&zram->table[index].lru_list))
-			list_del_init(&zram->table[index].lru_list);
-		spin_unlock_irqrestore(&zram->list_lock, flags);
+		zram_lru_del(zram, index);
 		zram_slot_unlock(zram, index);
 	}
 }
@@ -2426,9 +2442,6 @@ static bool zram_meta_alloc(struct zram *zram, u64 disksize)
 static void zram_free_page(struct zram *zram, size_t index)
 {
 	unsigned long handle;
-#ifdef CONFIG_ZRAM_LRU_WRITEBACK
-	unsigned long flags;
-#endif
 
 #ifdef CONFIG_ZRAM_MEMORY_TRACKING
 	zram->table[index].ac_time = 0;
@@ -2493,15 +2506,7 @@ out:
 #ifdef CONFIG_ZRAM_LRU_WRITEBACK
 	if (zram_test_flag(zram, index, ZRAM_UNDER_PPR))
 		zram_clear_flag(zram, index, ZRAM_UNDER_PPR);
-	spin_lock_irqsave(&zram->list_lock, flags);
-	if (!list_empty(&zram->table[index].lru_list)) {
-		list_del_init(&zram->table[index].lru_list);
-		if (zram_test_flag(zram, index, ZRAM_LRU)) {
-			zram_clear_flag(zram, index, ZRAM_LRU);
-			atomic64_dec(&zram->stats.lru_pages);
-		}
-	}
-	spin_unlock_irqrestore(&zram->list_lock, flags);
+	zram_lru_del(zram, index);
 #endif
 	WARN_ON_ONCE(zram->table[index].flags &
 		~(1UL << ZRAM_LOCK | 1UL << ZRAM_UNDER_WB));
@@ -2514,9 +2519,6 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 	unsigned long handle;
 	unsigned int size;
 	void *src, *dst;
-#ifdef CONFIG_ZRAM_LRU_WRITEBACK
-	unsigned long flags;
-#endif
 
 	zram_slot_lock(zram, index);
 	if (zram_test_flag(zram, index, ZRAM_WB)) {
@@ -2587,15 +2589,7 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 #ifdef CONFIG_ZRAM_LRU_WRITEBACK
 	if (zram_test_flag(zram, index, ZRAM_UNDER_PPR))
 		zram_clear_flag(zram, index, ZRAM_UNDER_PPR);
-	spin_lock_irqsave(&zram->list_lock, flags);
-	if (!list_empty(&zram->table[index].lru_list)) {
-		list_del_init(&zram->table[index].lru_list);
-		if (zram_test_flag(zram, index, ZRAM_LRU)) {
-			zram_clear_flag(zram, index, ZRAM_LRU);
-			atomic64_dec(&zram->stats.lru_pages);
-		}
-	}
-	spin_unlock_irqrestore(&zram->list_lock, flags);
+	zram_lru_del(zram, index);
 #endif
 	zram_slot_unlock(zram, index);
 
