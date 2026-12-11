@@ -47,6 +47,7 @@
 #include <protected_mode_switcher.h>
 
 #include <linux/atomic.h>
+#include <linux/hrtimer.h>
 #include <linux/mempool.h>
 #include <linux/slab.h>
 #include <linux/file.h>
@@ -161,6 +162,29 @@ struct kbase_device;
 struct kbase_as;
 struct kbase_mmu_setup;
 struct kbase_kinstr_jm;
+
+#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
+struct kbase_gpu_metrics_uid;
+struct kbase_jd_atom;
+
+/**
+ * struct kbase_gpu_metrics - Job Manager work-period accounting
+ * @uids: All UIDs with at least one instrumented context.
+ * @active_uids: UIDs with one or more jobs executing.
+ * @running: The atom being accounted for on each job slot, or NULL.
+ * @timer: Reports continuing activity before a period reaches one second.
+ * @timer_running: Whether the timer is armed or its callback is pending.
+ *
+ * Accounting and timer state are serialized by the device's hwaccess_lock.
+ */
+struct kbase_gpu_metrics {
+	struct list_head uids;
+	struct list_head active_uids;
+	struct kbase_jd_atom *running[BASE_JM_MAX_NR_SLOTS];
+	struct hrtimer timer;
+	bool timer_running;
+};
+#endif
 
 /**
  * struct kbase_io_access - holds information about 1 register access
@@ -708,6 +732,7 @@ struct kbase_process {
  *                         Job Scheduler, which is global to the device and is not
  *                         tied to any particular struct kbase_context running on
  *                         the device
+ * @gpu_metrics:           Per-device Job Manager work-period accounting.
  * @mem_pools:             Global pools of free physical memory pages which can
  *                         be used by all the contexts.
  * @memdev:                keeps track of the in use physical pages allocated by
@@ -1189,6 +1214,9 @@ struct kbase_device {
 	struct kbase_csf_device csf;
 #else
 	struct kbasep_js_device_data js_data;
+#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
+	struct kbase_gpu_metrics gpu_metrics;
+#endif
 
 	/* See KBASE_JS_*_PRIORITY_MODE for details. */
 	u32 js_ctx_scheduling_mode;
@@ -1538,6 +1566,7 @@ struct kbase_sub_alloc {
  * @csf:                  kbase csf context
  * @jctx:                 object encapsulating all the Job dispatcher related state,
  *                        including the array of atoms.
+ * @gpu_metrics_uid:      Work-period accounting shared by contexts of the same UID.
  * @used_pages:           Keeps a track of the number of 4KB physical pages in use
  *                        for the context.
  * @nonmapped_pages:      Updated in the same way as @used_pages, except for the case
@@ -1772,6 +1801,9 @@ struct kbase_context {
 	struct kbase_csf_context csf;
 #else
 	struct kbase_jd_context jctx;
+#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
+	struct kbase_gpu_metrics_uid *gpu_metrics_uid;
+#endif
 	struct jsctx_queue jsctx_queue
 		[KBASE_JS_ATOM_SCHED_PRIO_COUNT][BASE_JM_MAX_NR_SLOTS];
 	struct kbase_jsctx_slot_tracking slot_tracking[BASE_JM_MAX_NR_SLOTS];

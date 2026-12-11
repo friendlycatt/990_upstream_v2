@@ -32,6 +32,7 @@
 #include <mali_kbase_hwcnt_context.h>
 #include <mali_kbase_reset_gpu.h>
 #include <mali_kbase_kinstr_jm.h>
+#include <mali_kbase_gpu_metrics.h>
 #include <backend/gpu/mali_kbase_cache_policy_backend.h>
 #include <device/mali_kbase_device.h>
 #include <backend/gpu/mali_kbase_jm_internal.h>
@@ -292,6 +293,7 @@ static void kbase_gpu_release_atom(struct kbase_device *kbdev,
 		break;
 
 	case KBASE_ATOM_GPU_RB_SUBMITTED:
+		kbase_gpu_metrics_job_stop(katom, end_timestamp);
 		kbase_kinstr_jm_atom_hw_release(katom);
 		/* Inform power management at start/finish of atom so it can
 		 * update its GPU utilisation metrics. Mark atom as not
@@ -1027,10 +1029,14 @@ void kbase_backend_slot_update(struct kbase_device *kbdev)
 					kbase_pm_request_gpu_cycle_counter_l2_is_on(
 									kbdev);
 
-				if (!kbase_job_hw_submit(kbdev, katom[idx], js))
-					katom[idx]->gpu_rb_state = KBASE_ATOM_GPU_RB_SUBMITTED;
-				else
+				if (kbase_job_hw_submit(kbdev, katom[idx], js))
 					break;
+
+				katom[idx]->gpu_rb_state = KBASE_ATOM_GPU_RB_SUBMITTED;
+				/* Only account for the running HEAD, not a queued NEXT. */
+				if (idx == 0 ||
+				    katom[0]->gpu_rb_state == KBASE_ATOM_GPU_RB_NOT_IN_SLOT_RB)
+					kbase_gpu_metrics_job_start(katom[idx], NULL);
 
 				/* ***TRANSITION TO HIGHER STATE*** */
 				fallthrough;
@@ -1338,6 +1344,14 @@ void kbase_gpu_complete_hw(struct kbase_device *kbdev, int js,
 	if (katom->event_code != BASE_JD_EVENT_JOB_CANCELLED)
 		katom->event_code = (enum base_jd_event_code)completion_code;
 
+	if (IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)) {
+		struct kbase_jd_atom *next = kbase_gpu_inspect(kbdev, js, 0);
+
+		/* The surviving submitted atom is now the slot's HEAD. */
+		if (next && next->gpu_rb_state == KBASE_ATOM_GPU_RB_SUBMITTED)
+			kbase_gpu_metrics_job_start(next, end_timestamp);
+	}
+
 	/* Complete the job, and start new ones
 	 *
 	 * Also defer remaining work onto the workqueue:
@@ -1436,6 +1450,8 @@ void kbase_backend_reset(struct kbase_device *kbdev, ktime_t *end_timestamp)
 			    !kbase_ctx_flag(katom->kctx, KCTX_DYING))
 				keep_in_jm_rb = true;
 
+			/* Use the reset timestamp without promoting the queued job. */
+			kbase_gpu_metrics_job_stop(katom, end_timestamp);
 			kbase_gpu_release_atom(kbdev, katom, NULL);
 
 			/*

@@ -220,6 +220,8 @@ else
         mali_kbase_js_ctx_attr.o \
         mali_kbase_kinstr_jm.o
 
+    mali_kbase-$(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD) += mali_kbase_gpu_metrics.o
+
     mali_kbase-$(CONFIG_MALI_DMA_FENCE) += \
         mali_kbase_fence_ops.o \
         mali_kbase_dma_fence.o \

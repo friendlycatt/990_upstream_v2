@@ -98,6 +98,15 @@ config MALI_MIDGARD_ENABLE_TRACE
 	  Enables tracing in kbase. Trace log available through
 	  the "mali_trace" debugfs file, when the CONFIG_DEBUG_FS is enabled
 
+config MALI_TRACE_POWER_GPU_WORK_PERIOD
+	bool "Trace GPU work periods per application UID"
+	depends on EVENT_TRACING && !MALI_CSF_SUPPORT
+	help
+	  Report time spent executing unprotected GPU jobs through Android's
+	  power/gpu_work_period tracepoint. Jobs running in parallel for the
+	  same UID are counted only once. This is only supported on Job Manager
+	  GPUs.
+
 config MALI_DMA_FENCE
 	bool "Enable DMA_BUF fence support for Mali"
 	depends on MALI_MIDGARD

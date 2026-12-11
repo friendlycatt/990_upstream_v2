@@ -31,6 +31,7 @@
 
 #include <mali_kbase_defs.h>
 #include <mali_kbase_config_defaults.h>
+#include <mali_kbase_gpu_metrics.h>
 
 #include "mali_kbase_jm.h"
 #include "mali_kbase_hwaccess_jm.h"
@@ -610,6 +611,7 @@ int kbasep_js_devdata_init(struct kbase_device * const kbdev)
 		}
 	}
 
+	kbase_gpu_metrics_init(kbdev);
 	return 0;
 }
 
@@ -635,6 +637,8 @@ void kbasep_js_devdata_term(struct kbase_device *kbdev)
 				  zero_ctx_attr_ref_count,
 				  sizeof(zero_ctx_attr_ref_count)) == 0);
 	CSTD_UNUSED(zero_ctx_attr_ref_count);
+
+	kbase_gpu_metrics_term(kbdev);
 }
 
 int kbasep_js_kctx_init(struct kbase_context *const kctx)
@@ -679,6 +683,7 @@ int kbasep_js_kctx_init(struct kbase_context *const kctx)
 		}
 	}
 
+	kbase_gpu_metrics_ctx_init(kctx);
 	return 0;
 }
 
@@ -726,6 +731,7 @@ void kbasep_js_kctx_term(struct kbase_context *kctx)
 	}
 
 	kbase_ctx_sched_remove_ctx(kctx);
+	kbase_gpu_metrics_ctx_term(kctx);
 }
 
 /*
